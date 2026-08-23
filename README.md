@@ -1,6 +1,6 @@
 # Airfoil to DXF
 
-将归一化翼型 `.dat` 文件转换为带量纲的 DXF 文件，用于 CAD 软件导入。
+将归一化翼型 `.dat` 文件转换为带量纲的 DXF 文件（用于 CAD 软件导入），并同时生成一张 JPG 预览图。
 
 ## 功能
 
@@ -11,10 +11,18 @@
   - **CHORD_LINE** — 中弦线 `(0, 0) → (弦长, 0)`
   - **AIRFOIL_POINTS** — 各坐标点
 - 输出文件名自动带量纲后缀，如 `S8036_200mm.dxf`
+- 同时生成同名 JPG 预览图（黑色翼型轮廓 + 蓝色中弦线 + 红色坐标点），如 `S8036_200mm.jpg`
 
 ## 依赖
 
-仅需 Python 3.9+，无第三方依赖。
+- Python 3.10+（代码使用了 `Path | str` 联合类型语法）
+- 生成 JPG 预览图需要 [Pillow](https://python-pillow.org/)：
+
+```bash
+pip install pillow
+```
+
+> 不装 Pillow 时仍可生成 DXF；若开启 JPG 生成（默认开启）会提示先安装 Pillow。
 
 ## 用法
 
@@ -27,6 +35,9 @@ python airfoil_to_dxf.py Airfoils/S8036.dat -c 200
 
 # 指定输出路径
 python airfoil_to_dxf.py Airfoils/S8036.dat -c 200 -o output/my_airfoil.dxf
+
+# 只生成 DXF，不生成 JPG
+python airfoil_to_dxf.py Airfoils/S8036.dat -c 200 --no-jpg
 ```
 
 ## 参数
@@ -36,6 +47,28 @@ python airfoil_to_dxf.py Airfoils/S8036.dat -c 200 -o output/my_airfoil.dxf
 | `input` | 翼型 `.dat` 文件路径（必需） |
 | `-c`, `--chord` | 弦长，单位 mm（默认 `100`） |
 | `-o`, `--output` | 输出 DXF 路径（可选，默认与输入同目录、自动命名） |
+| `--no-jpg` | 不生成 JPG 预览图（默认会一并生成） |
+
+## 图形界面 (GUI)
+
+项目附带一个图形界面，便于在内网/无 Python 环境的电脑上操作：
+
+```bash
+python gui.py
+```
+
+界面提供：选择 `.dat`/`.txt` 文件、设置弦长、可选输出目录、是否生成 JPG，以及「确认输出」按钮；转换成功后弹出提示并显示生成的文件路径。
+
+## 打包为 exe（离线使用）
+
+用 PyInstaller 打包成单文件、无控制台窗口的 exe，拷贝到内网电脑双击即可运行：
+
+```bash
+pip install pyinstaller
+pyinstaller --noconfirm --clean --onefile --windowed --name AirfoilDATtoDXF gui.py
+```
+
+生成的 `dist/AirfoilDATtoDXF.exe` 已内嵌 Python 运行时和 Pillow，目标电脑无需安装 Python。
 
 ## 支持的 .dat 格式
 

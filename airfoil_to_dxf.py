@@ -101,10 +101,84 @@ def write_dxf(path: Path, points: List[Tuple[float, float]], chord_mm: float = 1
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
+def read_airfoil_name(path: Path) -> str:
+    """Return the airfoil name from the first non-comment text line, or the file stem."""
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if re.match(r"^[A-Za-z]", line):
+            return line
+        return path.stem  # first content line is numeric -> no name line
+    return path.stem
+
+
+def render_airfoil_jpg(
+    points: List[Tuple[float, float]],
+    path: Path,
+    chord_mm: float = 100.0,
+    title: str = "",
+    width: int = 1600,
+    height: int = 500,
+) -> None:
+    """Render a JPEG preview of the airfoil (chord line + outline + points)."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError as exc:  # pragma: no cover
+        raise RuntimeError(
+            "Generating a JPEG preview requires Pillow; install it with: pip install pillow"
+        ) from exc
+
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    xmin, xmax = min(xs), max(xs)
+    ymin, ymax = min(ys), max(ys)
+
+    margin = 40
+    plot_w = max(width - 2 * margin, 1)
+    plot_h = max(height - 2 * margin, 1)
+    xspan = (xmax - xmin) or 1.0
+    yspan = (ymax - ymin) or 1.0
+    scale = min(plot_w / xspan, plot_h / yspan)
+    cx = (xmin + xmax) / 2.0
+    cy = (ymin + ymax) / 2.0
+
+    def to_px(x: float, y: float) -> Tuple[int, int]:
+        px = margin + plot_w / 2.0 + (x - cx) * scale
+        py = margin + plot_h / 2.0 - (y - cy) * scale
+        return int(round(px)), int(round(py))
+
+    image = Image.new("RGB", (width, height), "white")
+    draw = ImageDraw.Draw(image)
+
+    # chord line (0,0) -> (1,0), blue
+    draw.line([to_px(0.0, 0.0), to_px(1.0, 0.0)], fill=(0, 120, 215), width=2)
+
+    # airfoil outline, black
+    draw.line([to_px(x, y) for x, y in points], fill=(0, 0, 0), width=2)
+
+    # coordinate points, red
+    radius = 3
+    for x, y in points:
+        px, py = to_px(x, y)
+        draw.ellipse([px - radius, py - radius, px + radius, py + radius], fill=(220, 40, 40))
+
+    label = title.strip() or path.stem
+    try:
+        font = ImageFont.load_default(size=26)
+    except TypeError:
+        font = ImageFont.load_default()
+    draw.text((margin, 10), f"{label}  chord = {chord_mm:g} mm", fill=(0, 0, 0), font=font)
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image.save(path, "JPEG", quality=95)
+
+
 def convert_airfoil_dat(
     input_path: Path | str,
     output_path: Path | str | None = None,
     chord_mm: float = 100.0,
+    generate_jpg: bool = True,
 ) -> Path:
     input_path = Path(input_path)
 
@@ -116,11 +190,15 @@ def convert_airfoil_dat(
 
     points = parse_airfoil_dat(input_path)
     write_dxf(output_path, points, chord_mm)
+
+    if generate_jpg:
+        jpg_path = output_path.with_suffix(".jpg")
+        render_airfoil_jpg(points, jpg_path, chord_mm, title=read_airfoil_name(input_path))
     return output_path
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Convert a normalized airfoil .dat file to a simple DXF polyline")
+    parser = argparse.ArgumentParser(description="Convert a normalized airfoil .dat file to a DXF polyline and a JPEG preview")
     parser.add_argument("input", type=Path, help="Path to the .dat airfoil file")
     parser.add_argument("-o", "--output", type=Path, default=None, help="Optional output DXF path")
     parser.add_argument(
@@ -130,7 +208,19 @@ if __name__ == "__main__":
         metavar="MM",
         help="Chord length in mm (default: 100); coordinates are scaled and output file named with _xxmm suffix",
     )
+    parser.add_argument(
+        "--no-jpg",
+        action="store_true",
+        help="Do not generate the JPEG preview image",
+    )
     args = parser.parse_args()
 
-    output = convert_airfoil_dat(args.input, args.output, chord_mm=args.chord)
+    output = convert_airfoil_dat(
+        args.input,
+        args.output,
+        chord_mm=args.chord,
+        generate_jpg=not args.no_jpg,
+    )
     print(f"Created: {output}")
+    if not args.no_jpg:
+        print(f"Created: {output.with_suffix('.jpg')}")

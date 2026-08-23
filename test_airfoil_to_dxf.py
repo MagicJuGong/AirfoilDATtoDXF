@@ -20,6 +20,21 @@ class AirfoilToDxfTests(unittest.TestCase):
             self.assertIn("SEQEND", content)
             self.assertIn("POINT", content)
 
+    def test_convert_airfoil_dat_creates_jpg(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            input_path = Path("Airfoils/S8036.dat")
+            output_path = Path(tmpdir) / "S8036.dxf"
+
+            convert_airfoil_dat(input_path, output_path, generate_jpg=True)
+
+            jpg_path = output_path.with_suffix(".jpg")
+            self.assertTrue(jpg_path.exists())
+            self.assertGreater(jpg_path.stat().st_size, 0)
+
+            from PIL import Image
+            with Image.open(jpg_path) as im:
+                self.assertEqual(im.format, "JPEG")
+
 
 if __name__ == "__main__":
     unittest.main()
