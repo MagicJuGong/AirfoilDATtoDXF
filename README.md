@@ -4,6 +4,14 @@
 
 将归一化翼型 `.dat` 文件转换为带量纲的 DXF 文件（用于 CAD 软件导入），并同时生成一张 JPG 预览图。
 
+## 📥 直接下载（免编译）
+
+面向只需要使用、不需要编译的机械/航空工程师，直接下载打包好的可执行文件即可：
+
+[⬇️ 下载 AirfoilDATtoDXF.exe（最新版）](https://github.com/MagicJuGong/AirfoilDATtoDXF/releases/latest/download/AirfoilDATtoDXF.exe)
+
+双击运行，无需安装 Python。历史版本见 [Releases 页面](https://github.com/MagicJuGong/AirfoilDATtoDXF/releases)。
+
 ## 功能
 
 - 解析 SELIG 格式的翼型坐标文件（`.dat`）
