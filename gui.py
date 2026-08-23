@@ -2,6 +2,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from PIL import Image, ImageTk
+
 from airfoil_to_dxf import convert_airfoil_dat
 
 FILE_TYPES = [
@@ -15,13 +17,14 @@ class AirfoilConverterApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         root.title("翼型 DAT → DXF/JPG 转换器")
-        root.geometry("700x480")
-        root.minsize(620, 430)
+        root.geometry("720x640")
+        root.minsize(640, 560)
 
         self.input_var = tk.StringVar()
         self.chord_var = tk.StringVar(value="100")
         self.outdir_var = tk.StringVar()
         self.jpg_var = tk.BooleanVar(value=True)
+        self.preview_img = None
 
         self._build_ui()
 
@@ -61,11 +64,24 @@ class AirfoilConverterApp:
 
         # 日志区
         ttk.Label(frm, text="输出信息:").grid(row=6, column=0, sticky="nw", **pad)
-        self.log = tk.Text(frm, height=10, state="disabled", wrap="word")
+        self.log = tk.Text(frm, height=6, state="disabled", wrap="word")
         self.log.grid(row=6, column=1, columnspan=2, sticky="nsew", **pad)
+
+        # 预览图
+        ttk.Label(frm, text="预览:").grid(row=7, column=0, sticky="nw", **pad)
+        self.preview_label = tk.Label(
+            frm,
+            text="（转换后此处显示 JPG 预览图）",
+            anchor="center",
+            bg="white",
+            relief="groove",
+            bd=1,
+        )
+        self.preview_label.grid(row=7, column=1, columnspan=2, sticky="nsew", **pad)
 
         frm.columnconfigure(1, weight=1)
         frm.rowconfigure(6, weight=1)
+        frm.rowconfigure(7, weight=3)
 
     def _browse_input(self) -> None:
         path = filedialog.askopenfilename(title="选择翼型文件", filetypes=FILE_TYPES)
@@ -83,7 +99,22 @@ class AirfoilConverterApp:
         self.log.see("end")
         self.log.configure(state="disabled")
 
+    def _clear_preview(self) -> None:
+        self.preview_img = None
+        self.preview_label.configure(image="", text="（转换后此处显示 JPG 预览图）")
+
+    def _show_preview(self, jpg_path: Path) -> None:
+        try:
+            image = Image.open(jpg_path)
+            image.thumbnail((660, 260), Image.LANCZOS)
+            self.preview_img = ImageTk.PhotoImage(image)
+            self.preview_label.configure(image=self.preview_img, text="")
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"[预览加载失败] {exc}")
+            self._clear_preview()
+
     def _on_convert(self) -> None:
+        self._clear_preview()
         input_path = self.input_var.get().strip()
         if not input_path:
             messagebox.showwarning("提示", "请先选择翼型 .dat/.txt 文件")
@@ -124,7 +155,11 @@ class AirfoilConverterApp:
 
         self._log(f"[成功] {dxf_path}")
         if generate_jpg:
-            self._log(f"[成功] {dxf_path.with_suffix('.jpg')}")
+            jpg_path = dxf_path.with_suffix(".jpg")
+            self._log(f"[成功] {jpg_path}")
+            self._show_preview(jpg_path)
+        else:
+            self._clear_preview()
 
         lines = [f"DXF: {dxf_path}"]
         if generate_jpg:

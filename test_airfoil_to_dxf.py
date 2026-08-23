@@ -34,6 +34,7 @@ class AirfoilToDxfTests(unittest.TestCase):
             from PIL import Image
             with Image.open(jpg_path) as im:
                 self.assertEqual(im.format, "JPEG")
+                self.assertEqual(im.size, (1000, 600))
 
 
 if __name__ == "__main__":

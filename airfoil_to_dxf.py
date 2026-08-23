@@ -118,10 +118,19 @@ def render_airfoil_jpg(
     path: Path,
     chord_mm: float = 100.0,
     title: str = "",
-    width: int = 1600,
-    height: int = 500,
+    width: int = 1000,
+    height: int = 600,
 ) -> None:
-    """Render a JPEG preview of the airfoil (chord line + outline + points)."""
+    """Render a fixed-size JPEG preview of the airfoil.
+
+    The canvas is normalized to `width` x `height` (default 1000x600):
+      - leading edge (x=0)  -> pixel X = 0
+      - trailing edge (x=1) -> pixel X = width
+      - chord line (y=0)    -> pixel Y = height/2 (300)
+    Y uses the same pixels-per-unit scale as X, so the shape is undistorted
+    and different airfoils are directly comparable. The title text starts at
+    the top-left (X=0, Y=height in a bottom-origin frame).
+    """
     try:
         from PIL import Image, ImageDraw, ImageFont
     except ImportError as exc:  # pragma: no cover
@@ -129,24 +138,11 @@ def render_airfoil_jpg(
             "Generating a JPEG preview requires Pillow; install it with: pip install pillow"
         ) from exc
 
-    xs = [p[0] for p in points]
-    ys = [p[1] for p in points]
-    xmin, xmax = min(xs), max(xs)
-    ymin, ymax = min(ys), max(ys)
-
-    margin = 40
-    plot_w = max(width - 2 * margin, 1)
-    plot_h = max(height - 2 * margin, 1)
-    xspan = (xmax - xmin) or 1.0
-    yspan = (ymax - ymin) or 1.0
-    scale = min(plot_w / xspan, plot_h / yspan)
-    cx = (xmin + xmax) / 2.0
-    cy = (ymin + ymax) / 2.0
+    scale = width  # pixels per normalized unit; the chord spans the full width
+    mid_y = height / 2  # chord line (y=0) sits at the vertical center
 
     def to_px(x: float, y: float) -> Tuple[int, int]:
-        px = margin + plot_w / 2.0 + (x - cx) * scale
-        py = margin + plot_h / 2.0 - (y - cy) * scale
-        return int(round(px)), int(round(py))
+        return int(round(x * scale)), int(round(mid_y - y * scale))
 
     image = Image.new("RGB", (width, height), "white")
     draw = ImageDraw.Draw(image)
@@ -168,7 +164,7 @@ def render_airfoil_jpg(
         font = ImageFont.load_default(size=26)
     except TypeError:
         font = ImageFont.load_default()
-    draw.text((margin, 10), f"{label}  chord = {chord_mm:g} mm", fill=(0, 0, 0), font=font)
+    draw.text((0, 0), f"{label}  chord = {chord_mm:g} mm", fill=(0, 0, 0), font=font)
 
     path.parent.mkdir(parents=True, exist_ok=True)
     image.save(path, "JPEG", quality=95)
