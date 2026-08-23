@@ -1,5 +1,7 @@
 # Airfoil to DXF
 
+<p align="center"><img src="icon/icon-512.png" width="160" alt="程序图标"></p>
+
 将归一化翼型 `.dat` 文件转换为带量纲的 DXF 文件（用于 CAD 软件导入），并同时生成一张 JPG 预览图。
 
 ## 功能
@@ -65,10 +67,12 @@ python gui.py
 
 ```bash
 pip install pyinstaller
-pyinstaller --noconfirm --clean --onefile --windowed --name AirfoilDATtoDXF gui.py
+pyinstaller --noconfirm --clean --onefile --windowed --name AirfoilDATtoDXF --icon icon/app.ico --add-data "icon/app.ico;icon" gui.py
 ```
 
-生成的 `dist/AirfoilDATtoDXF.exe` 已内嵌 Python 运行时和 Pillow，目标电脑无需安装 Python。
+生成的 `dist/AirfoilDATtoDXF.exe` 已内嵌 Python 运行时、Pillow 和程序图标，目标电脑无需安装 Python。
+
+图标文件位于 `icon/` 目录：`icon-1024.png`、`icon-512.png` 为源图标，`icon/app.ico` 是由 1024 PNG 生成的多尺寸图标（16/24/32/48/64/128/256），同时用于 exe 图标和窗口图标。
 
 ## 支持的 .dat 格式
 

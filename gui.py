@@ -1,3 +1,5 @@
+import os
+import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -167,8 +169,24 @@ class AirfoilConverterApp:
         messagebox.showinfo("输出成功", "转换成功！\n\n" + "\n".join(lines))
 
 
+def _resource_path(relative: str) -> str:
+    """Return the path to a bundled resource (works both frozen and from source)."""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, relative)
+
+
+def _set_window_icon(root: tk.Tk) -> None:
+    icon_path = _resource_path(os.path.join("icon", "app.ico"))
+    if os.path.exists(icon_path):
+        try:
+            root.iconbitmap(icon_path)
+        except tk.TclError:
+            pass
+
+
 def main() -> None:
     root = tk.Tk()
+    _set_window_icon(root)
     AirfoilConverterApp(root)
     root.mainloop()
 
