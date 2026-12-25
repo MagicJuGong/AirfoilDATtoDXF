@@ -90,25 +90,37 @@ def _prepare_airfoil_geometry(
 ) -> Tuple[List[Tuple[float, float]], List[Tuple[float, float]]]:
     """Return the cut outline and the original DAT points in the SAME coordinate frame.
 
+    The common leading-edge sample (minimum x) is translated to (0, 0); x and
+    y then receive the SAME factor so the rightmost x becomes 1.  There is no
+    rotation, so the original orientation and any vertical trailing-edge cut
+    are preserved.  No trailing-edge midpoint or y symmetry is imposed.
+
     Percent removes that fraction of the original chord. Height is the final
     trailing-edge thickness in millimetres AFTER uniform renormalization.
     If several sections match a height, use the one nearest the trailing edge.
+    After truncation, x and y are again scaled by one common factor so the
+    leading edge stays at the origin and the cut is the vertical line x=1.
     The outline starts/ends at the cut; its closing edge is implicit. Original
-    points preserve DAT order and extend beyond x=1, for CAD reconstruction only.
-    No auxiliary original points are needed when truncation is disabled.
+    points preserve DAT order and use the same translation and scale, extending
+    beyond x=1 for CAD reconstruction only.  No auxiliary original points are
+    needed when truncation is disabled.
     """
     validate_conversion(chord_mm, truncate_percent, truncate_height_mm)
     if len(points) < 3 or not all(math.isfinite(v) for p in points for v in p):
         raise ValueError("翼型需要至少三个有限坐标点")
-    if truncate_percent in (None, 0) and truncate_height_mm is None:
-        return list(points), []
-
-    xmin = min(x for x, _ in points)
-    span = max(x for x, _ in points) - xmin
+    leading_index = min(range(len(points)), key=lambda i: points[i][0])
+    x_le, y_le = points[leading_index]
+    rightmost_x = max(x for x, _ in points)
+    span = rightmost_x - x_le
     if span <= 0:
         raise ValueError("翼型弦长必须大于 0")
-    normalized = [((x - xmin) / span, y / span) for x, y in points]
-    leading = min(range(len(normalized)), key=lambda i: normalized[i][0])
+    # Translation + one common scale for both axes.  Do NOT rotate here: the
+    # user's datum orientation (and a vertical trailing-edge cut) must survive.
+    normalized = [((x - x_le) / span, (y - y_le) / span) for x, y in points]
+    if truncate_percent in (None, 0) and truncate_height_mm is None:
+        return normalized, []
+
+    leading = leading_index
     surfaces = [list(reversed(normalized[:leading + 1])), normalized[leading:]]
     for i, surface in enumerate(surfaces):
         # Repeated identical samples do not change the contour.
@@ -727,6 +739,22 @@ def convert_airfoil_dat_detailed(
         "truncate_height_mm": truncate_height_mm,
         "total_dat_points": len(original_points) if original_points else len(points),
         "retained_outline_points_including_cut": len(points),
+    }
+    report["coordinate_frame"] = {
+        "leading_edge_origin_mm": [0.0, 0.0],
+        "rightmost_x_mm": chord_mm,
+        "rotation_applied": False,
+        "rotation_deg": 0.0,
+        "translation_applied": True,
+        "uniform_scale_x_and_y": True,
+        "method": "translate common leading-edge sample to (0,0), then scale x and y "
+                  "by the same factor so rightmost x equals chord_mm; no rotation",
+        "trailing_edge_x_aligned": True,
+        "trailing_edge_midpoint_on_chord_required": False,
+        "trailing_edge_y_policy": "arbitrary positive or negative y; only x is aligned",
+        "truncated_trailing_edge": "vertical line x = chord_mm" if (
+            truncate_percent not in (None, 0) or truncate_height_mm is not None
+        ) else None,
     }
     tangent_report = {
         "enabled": bool(include_le_tangent),
