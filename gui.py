@@ -10,6 +10,12 @@ from airfoil_curves import (
     FIT_METHOD_LABELS,
     FIT_METHOD_POINT_CLOUD,
     FIT_METHOD_THROUGH_POINTS,
+    TANGENT_DIRECTION_BOTH,
+    TANGENT_DIRECTION_LABELS,
+    TANGENT_DIRECTION_UP,
+    TANGENT_UNIT_LABELS,
+    TANGENT_UNIT_PERCENT,
+    resolve_tangent_length,
 )
 from airfoil_to_dxf import (
     convert_airfoil_dat_detailed,
@@ -26,6 +32,10 @@ FILE_TYPES = [
 FIT_METHOD_CHOICES = {
     "点云拟合（前缘 G2/G3 约束）": FIT_METHOD_POINT_CLOUD,
     "强制通过点": FIT_METHOD_THROUGH_POINTS,
+}
+TANGENT_UNIT_CHOICES = {label: code for code, label in TANGENT_UNIT_LABELS.items()}
+TANGENT_DIRECTION_CHOICES = {
+    label: code for code, label in TANGENT_DIRECTION_LABELS.items()
 }
 
 
@@ -46,6 +56,17 @@ class AirfoilConverterApp:
         self.deviation_mm_var = tk.StringVar(value="-- mm")
         self.deviation_percent_var = tk.StringVar(value="-- %")
         self.leading_edge_var = tk.StringVar(value="前缘约束检验：转换后显示")
+        self.le_circle_var = tk.BooleanVar(value=False)
+        self.le_tangent_var = tk.BooleanVar(value=False)
+        self.tangent_length_var = tk.StringVar(value="10")
+        self.tangent_unit_var = tk.StringVar(value=TANGENT_UNIT_LABELS[TANGENT_UNIT_PERCENT])
+        self.tangent_direction_var = tk.StringVar(
+            value=TANGENT_DIRECTION_LABELS[TANGENT_DIRECTION_UP])
+        self.section_markers_var = tk.BooleanVar(value=True)
+        self.circle_metric_var = tk.StringVar(value="前缘切圆直径: -- mm / -- %")
+        self.tangent_metric_var = tk.StringVar(value="前缘切线长度: -- mm / -- %")
+        self.camber_metric_var = tk.StringVar(value="最大弯度: -- mm / -- %（位置 x = -- mm / -- %）")
+        self.thickness_metric_var = tk.StringVar(value="最大厚度: -- mm / -- %（位置 x = -- mm / -- %）")
         self.preview_img = None
 
         self._build_ui()
@@ -103,19 +124,60 @@ class AirfoilConverterApp:
         ttk.Entry(frm, textvariable=self.outdir_var).grid(row=5, column=1, sticky="ew", **pad)
         ttk.Button(frm, text="浏览…", command=self._browse_outdir).grid(row=5, column=2, **pad)
 
+        # 可选的 CAD / 预览叠加显示
+        display_frame = ttk.LabelFrame(frm, text=" 可选几何显示（DXF 与 JPG） ")
+        display_frame.grid(row=6, column=0, columnspan=3, sticky="ew",
+                           padx=10, pady=(4, 4))
+        display_frame.columnconfigure(1, weight=1)
+        ttk.Checkbutton(
+            display_frame, text="在前缘用虚线绘制切圆及直径标注",
+            variable=self.le_circle_var,
+        ).grid(row=0, column=0, columnspan=2, sticky="w", padx=12, pady=(6, 2))
+        ttk.Checkbutton(
+            display_frame, text="绘制中弧线及最大厚度位置标记",
+            variable=self.section_markers_var,
+        ).grid(row=1, column=0, columnspan=2, sticky="w", padx=12, pady=2)
+        ttk.Checkbutton(
+            display_frame, text="绘制前缘切线方向线，长度",
+            variable=self.le_tangent_var, command=self._update_overlay_controls,
+        ).grid(row=2, column=0, sticky="w", padx=12, pady=(2, 0))
+        tangent_inputs = ttk.Frame(display_frame)
+        tangent_inputs.grid(row=2, column=1, sticky="w", padx=(12, 8), pady=(2, 0))
+        self.tangent_entry = ttk.Entry(
+            tangent_inputs, textvariable=self.tangent_length_var, width=10)
+        self.tangent_entry.grid(row=0, column=0)
+        self.tangent_unit_box = ttk.Combobox(
+            tangent_inputs, textvariable=self.tangent_unit_var, state="readonly",
+            values=tuple(TANGENT_UNIT_CHOICES), width=15,
+        )
+        self.tangent_unit_box.grid(row=0, column=1, padx=(8, 0))
+        ttk.Label(tangent_inputs, text="方向:").grid(row=0, column=2, padx=(10, 4))
+        self.tangent_direction_box = ttk.Combobox(
+            tangent_inputs, textvariable=self.tangent_direction_var, state="readonly",
+            values=tuple(TANGENT_DIRECTION_CHOICES), width=9,
+        )
+        self.tangent_direction_box.grid(row=0, column=3)
+        ttk.Label(
+            display_frame,
+            text="方向可选朝上、朝下或上下同时；长度默认 10% 弦长，可输入毫米或弦长百分比。"
+                 "上下同时时，上、下两条方向线各使用该长度。",
+            wraplength=790,
+        ).grid(row=3, column=0, columnspan=2, sticky="w", padx=12, pady=(4, 8))
+        self._update_overlay_controls()
+
         # JPG 开关
         ttk.Checkbutton(frm, text="同时生成 JPG 预览图", variable=self.jpg_var).grid(
-            row=6, column=1, sticky="w", **pad
+            row=7, column=1, sticky="w", **pad
         )
 
         # 确认按钮
         ttk.Button(frm, text="确认输出", command=self._on_convert).grid(
-            row=7, column=1, sticky="ew", pady=(8, 6)
+            row=8, column=1, sticky="ew", pady=(8, 6)
         )
 
-        # 拟合偏差与连续性结果
-        result_frame = ttk.LabelFrame(frm, text=" 拟合偏差与连续性 ")
-        result_frame.grid(row=8, column=0, columnspan=3, sticky="ew",
+        # 拟合偏差、几何指标与连续性结果
+        result_frame = ttk.LabelFrame(frm, text=" 拟合偏差与几何指标 ")
+        result_frame.grid(row=9, column=0, columnspan=3, sticky="ew",
                           padx=10, pady=(8, 4))
         result_frame.columnconfigure(5, weight=1)
         ttk.Label(result_frame, text="最大偏差绝对值:").grid(
@@ -130,15 +192,29 @@ class AirfoilConverterApp:
             row=0, column=3, sticky="w", padx=(0, 12), pady=(8, 2))
         ttk.Label(result_frame, textvariable=self.leading_edge_var,
                   wraplength=790).grid(
-            row=1, column=0, columnspan=6, sticky="w", padx=12, pady=(2, 8))
+            row=1, column=0, columnspan=6, sticky="w", padx=12, pady=(2, 4))
+        ttk.Separator(result_frame, orient="horizontal").grid(
+            row=2, column=0, columnspan=6, sticky="ew", padx=12, pady=(2, 4))
+        ttk.Label(result_frame, textvariable=self.circle_metric_var,
+                  foreground="#8a4d00").grid(
+            row=3, column=0, columnspan=6, sticky="w", padx=12, pady=1)
+        ttk.Label(result_frame, textvariable=self.tangent_metric_var,
+                  foreground="#006b78").grid(
+            row=4, column=0, columnspan=6, sticky="w", padx=12, pady=1)
+        ttk.Label(result_frame, textvariable=self.camber_metric_var,
+                  font=("", 10, "bold")).grid(
+            row=5, column=0, columnspan=6, sticky="w", padx=12, pady=(3, 1))
+        ttk.Label(result_frame, textvariable=self.thickness_metric_var,
+                  font=("", 10, "bold")).grid(
+            row=6, column=0, columnspan=6, sticky="w", padx=12, pady=(1, 8))
 
         # 日志区
-        ttk.Label(frm, text="输出信息:").grid(row=9, column=0, sticky="nw", **pad)
+        ttk.Label(frm, text="输出信息:").grid(row=10, column=0, sticky="nw", **pad)
         self.log = tk.Text(frm, height=5, state="disabled", wrap="word")
-        self.log.grid(row=9, column=1, columnspan=2, sticky="nsew", **pad)
+        self.log.grid(row=10, column=1, columnspan=2, sticky="nsew", **pad)
 
         # 预览图
-        ttk.Label(frm, text="预览:").grid(row=10, column=0, sticky="nw", **pad)
+        ttk.Label(frm, text="预览:").grid(row=11, column=0, sticky="nw", **pad)
         self.preview_label = tk.Label(
             frm,
             text="（转换后此处显示 JPG 预览图）",
@@ -147,11 +223,11 @@ class AirfoilConverterApp:
             relief="groove",
             bd=1,
         )
-        self.preview_label.grid(row=10, column=1, columnspan=2, sticky="nsew", **pad)
+        self.preview_label.grid(row=11, column=1, columnspan=2, sticky="nsew", **pad)
 
         frm.columnconfigure(1, weight=1)
-        frm.rowconfigure(9, weight=1)
-        frm.rowconfigure(10, weight=3)
+        frm.rowconfigure(10, weight=1)
+        frm.rowconfigure(11, weight=3)
 
     def _update_truncation(self, event=None) -> None:
         mode = self.truncate_mode.get()
@@ -173,6 +249,12 @@ class AirfoilConverterApp:
                 "自然三次样条强制通过每个采样点，前缘切线仍为竖直；"
                 "该模式不强制上下表面等曲率，偏差应为 0。",
         }[method])
+
+    def _update_overlay_controls(self) -> None:
+        enabled = bool(self.le_tangent_var.get())
+        self.tangent_entry.configure(state="normal" if enabled else "disabled")
+        self.tangent_unit_box.configure(state="readonly" if enabled else "disabled")
+        self.tangent_direction_box.configure(state="readonly" if enabled else "disabled")
 
     def _browse_input(self) -> None:
         path = filedialog.askopenfilename(title="选择翼型文件", filetypes=FILE_TYPES)
@@ -209,6 +291,10 @@ class AirfoilConverterApp:
         self.deviation_mm_var.set("-- mm")
         self.deviation_percent_var.set("-- %")
         self.leading_edge_var.set("前缘约束检验：正在计算…")
+        self.circle_metric_var.set("前缘切圆直径: -- mm / -- %")
+        self.tangent_metric_var.set("前缘切线长度: -- mm / -- %")
+        self.camber_metric_var.set("最大弯度: -- mm / -- %（位置 x = -- mm / -- %）")
+        self.thickness_metric_var.set("最大厚度: -- mm / -- %（位置 x = -- mm / -- %）")
         input_path = self.input_var.get().strip()
         if not input_path:
             messagebox.showwarning("提示", "请先选择翼型 .dat/.txt 文件")
@@ -250,12 +336,41 @@ class AirfoilConverterApp:
             output_path = None
 
         generate_jpg = self.jpg_var.get()
+        include_le_circle = bool(self.le_circle_var.get())
+        include_le_tangent = bool(self.le_tangent_var.get())
+        include_section_markers = bool(self.section_markers_var.get())
+        tangent_value = 10.0
+        tangent_unit = TANGENT_UNIT_PERCENT
+        tangent_direction = TANGENT_DIRECTION_UP
+        if include_le_tangent:
+            try:
+                tangent_value = float(self.tangent_length_var.get().strip())
+            except ValueError:
+                messagebox.showerror("错误", "切线长度必须是数字")
+                self.leading_edge_var.set("前缘约束检验：切线长度输入无效")
+                return
+            tangent_unit = TANGENT_UNIT_CHOICES.get(
+                self.tangent_unit_var.get(), TANGENT_UNIT_PERCENT)
+            tangent_direction = TANGENT_DIRECTION_CHOICES.get(
+                self.tangent_direction_var.get(), TANGENT_DIRECTION_UP)
+        try:
+            resolved_tangent = resolve_tangent_length(tangent_value, tangent_unit, chord)
+        except ValueError as exc:
+            messagebox.showerror("错误", str(exc))
+            self.leading_edge_var.set("前缘约束检验：切线长度输入无效")
+            return
 
         try:
             result = convert_airfoil_dat_detailed(
                 input_path, output_path, chord_mm=chord, generate_jpg=generate_jpg,
                 truncate_percent=truncate_percent, truncate_height_mm=truncate_height_mm,
                 fit_method=fit_method,
+                include_le_circle=include_le_circle,
+                include_le_tangent=include_le_tangent,
+                tangent_length_value=tangent_value,
+                tangent_length_unit=tangent_unit,
+                tangent_direction=tangent_direction,
+                include_section_markers=include_section_markers,
             )
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("转换失败", str(exc))
@@ -270,6 +385,7 @@ class AirfoilConverterApp:
         self.deviation_mm_var.set(f"{deviation_mm:.6f} mm")
         self.deviation_percent_var.set(f"{deviation_percent:.6f} %")
         leading = fitted.leading_edge
+        section = fitted.section
         if fitted.method == FIT_METHOD_POINT_CLOUD:
             self.leading_edge_var.set(
                 f"前缘：上/下表面切线 {leading.upper_tangent_angle_deg:.6f}° / "
@@ -285,9 +401,56 @@ class AirfoilConverterApp:
                 "强制通过点模式不强制 G2/G3"
             )
 
+        if leading.osculating_diameter_mm is not None:
+            source = ("上下表面共同曲率"
+                      if fitted.method == FIT_METHOD_POINT_CLOUD else "上表面曲率")
+            circle_state = "已绘制虚线" if include_le_circle else "未绘制"
+            self.circle_metric_var.set(
+                f"前缘切圆直径（{source}）: "
+                f"{leading.osculating_diameter_mm:.6f} mm / "
+                f"{leading.osculating_diameter_percent:.6f} %（{circle_state}）")
+        else:
+            self.circle_metric_var.set("前缘切圆直径: 前缘曲率退化，无法定义")
+        tangent_state = "已绘制" if include_le_tangent else "未绘制"
+        tangent_direction_label = TANGENT_DIRECTION_LABELS[tangent_direction]
+        if tangent_direction == TANGENT_DIRECTION_BOTH:
+            tangent_direction_label += "，每条"
+        self.tangent_metric_var.set(
+            f"前缘切线长度（{tangent_direction_label}）: "
+            f"{resolved_tangent.length_mm:.6f} mm / "
+            f"{resolved_tangent.length_percent:.6f} %（{tangent_state}）")
+        self.camber_metric_var.set(
+            f"最大弯度: {section.max_camber_mm:.6f} mm / "
+            f"{section.max_camber_percent:.6f} %（位置 x = "
+            f"{section.max_camber_position_mm:.6f} mm / "
+            f"{section.max_camber_position_percent:.6f} %）")
+        self.thickness_metric_var.set(
+            f"最大厚度: {section.max_thickness_mm:.6f} mm / "
+            f"{section.max_thickness_percent:.6f} %（位置 x = "
+            f"{section.max_thickness_position_mm:.6f} mm / "
+            f"{section.max_thickness_position_percent:.6f} %）")
+
         self._log(f"[成功] {dxf_path}")
         self._log(f"[建线] {FIT_METHOD_LABELS[fitted.method]}")
         self._log(f"[偏差] 最大绝对值 {deviation_mm:.6f} mm；相对弦长 {deviation_percent:.6f}%")
+        self._log(f"[弯度] 最大弯度 {section.max_camber_mm:.6f} mm / "
+                  f"{section.max_camber_percent:.6f}%；位置 x = "
+                  f"{section.max_camber_position_mm:.6f} mm / "
+                  f"{section.max_camber_position_percent:.6f}%")
+        self._log(f"[厚度] 最大厚度 {section.max_thickness_mm:.6f} mm / "
+                  f"{section.max_thickness_percent:.6f}%；位置 x = "
+                  f"{section.max_thickness_position_mm:.6f} mm / "
+                  f"{section.max_thickness_position_percent:.6f}%")
+        if leading.osculating_diameter_mm is not None:
+            self._log(f"[切圆] 直径 {leading.osculating_diameter_mm:.6f} mm / "
+                      f"{leading.osculating_diameter_percent:.6f}%；"
+                      f"{'虚线已绘制（AIRFOIL_LE_CIRCLE）' if include_le_circle else '未勾选绘制'}")
+        if include_le_tangent:
+            self._log(f"[切线] {tangent_direction_label}切线长度 "
+                      f"{resolved_tangent.length_mm:.6f} mm / "
+                      f"{resolved_tangent.length_percent:.6f}%；已绘制（AIRFOIL_LE_TANGENT）")
+        if include_section_markers:
+            self._log("[几何标记] 中弧线 AIRFOIL_CAMBER_LINE；最大厚度位置 AIRFOIL_MAX_THICKNESS。")
         self._log(f"[报告] {result.report_path}")
         if truncate_percent not in (None, 0) or truncate_height_mm is not None:
             self._log("[CAD 重绘] 完整原始坐标点（含尾部）已保存在 AIRFOIL_ORIGINAL_POINTS 图层，预览不显示。")
@@ -302,9 +465,21 @@ class AirfoilConverterApp:
             f"建线方式: {FIT_METHOD_LABELS[fitted.method]}",
             f"最大偏差绝对值: {deviation_mm:.6f} mm",
             f"相对弦长: {deviation_percent:.6f} %",
+            f"最大弯度: {section.max_camber_mm:.6f} mm / {section.max_camber_percent:.6f} %",
+            f"最大弯度位置: {section.max_camber_position_mm:.6f} mm / "
+            f"{section.max_camber_position_percent:.6f} %",
+            f"最大厚度: {section.max_thickness_mm:.6f} mm / {section.max_thickness_percent:.6f} %",
+            f"最大厚度位置: {section.max_thickness_position_mm:.6f} mm / "
+            f"{section.max_thickness_position_percent:.6f} %",
+            f"前缘切线长度（{tangent_direction_label}）: "
+            f"{resolved_tangent.length_mm:.6f} mm / "
+            f"{resolved_tangent.length_percent:.6f} %",
             f"DXF: {dxf_path}",
             f"偏差报告: {result.report_path}",
         ]
+        if leading.osculating_diameter_mm is not None:
+            lines.insert(4, f"前缘切圆直径: {leading.osculating_diameter_mm:.6f} mm / "
+                            f"{leading.osculating_diameter_percent:.6f} %")
         if generate_jpg:
             lines.append(f"JPG: {dxf_path.with_suffix('.jpg')}")
         messagebox.showinfo("输出成功", "转换成功！\n\n" + "\n".join(lines))

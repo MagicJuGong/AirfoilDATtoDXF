@@ -39,6 +39,20 @@ FIT_METHOD_LABELS = {
     FIT_METHOD_POINT_CLOUD: "点云拟合",
     FIT_METHOD_THROUGH_POINTS: "强制通过点",
 }
+TANGENT_UNIT_PERCENT = "percent"
+TANGENT_UNIT_MM = "mm"
+TANGENT_UNIT_LABELS = {
+    TANGENT_UNIT_PERCENT: "弦长百分比 %",
+    TANGENT_UNIT_MM: "毫米 mm",
+}
+TANGENT_DIRECTION_UP = "up"
+TANGENT_DIRECTION_DOWN = "down"
+TANGENT_DIRECTION_BOTH = "both"
+TANGENT_DIRECTION_LABELS = {
+    TANGENT_DIRECTION_UP: "朝上",
+    TANGENT_DIRECTION_DOWN: "朝下",
+    TANGENT_DIRECTION_BOTH: "上下同时",
+}
 _METHOD_ALIASES = {
     "point_cloud": FIT_METHOD_POINT_CLOUD,
     "cloud": FIT_METHOD_POINT_CLOUD,
@@ -48,6 +62,38 @@ _METHOD_ALIASES = {
     "through": FIT_METHOD_THROUGH_POINTS,
     "points": FIT_METHOD_THROUGH_POINTS,
     "强制通过点": FIT_METHOD_THROUGH_POINTS,
+}
+_TANGENT_UNIT_ALIASES = {
+    "percent": TANGENT_UNIT_PERCENT,
+    "%": TANGENT_UNIT_PERCENT,
+    "pct": TANGENT_UNIT_PERCENT,
+    "percentage": TANGENT_UNIT_PERCENT,
+    "percent_of_chord": TANGENT_UNIT_PERCENT,
+    "弦长百分比": TANGENT_UNIT_PERCENT,
+    "弦长百分比%": TANGENT_UNIT_PERCENT,
+    "弦长百分比 %": TANGENT_UNIT_PERCENT,
+    "mm": TANGENT_UNIT_MM,
+    "毫米": TANGENT_UNIT_MM,
+    "毫米mm": TANGENT_UNIT_MM,
+    "毫米 mm": TANGENT_UNIT_MM,
+    "millimeter": TANGENT_UNIT_MM,
+    "millimeters": TANGENT_UNIT_MM,
+}
+_TANGENT_DIRECTION_ALIASES = {
+    "up": TANGENT_DIRECTION_UP,
+    "upper": TANGENT_DIRECTION_UP,
+    "朝上": TANGENT_DIRECTION_UP,
+    "向上": TANGENT_DIRECTION_UP,
+    "down": TANGENT_DIRECTION_DOWN,
+    "lower": TANGENT_DIRECTION_DOWN,
+    "朝下": TANGENT_DIRECTION_DOWN,
+    "向下": TANGENT_DIRECTION_DOWN,
+    "both": TANGENT_DIRECTION_BOTH,
+    "up_down": TANGENT_DIRECTION_BOTH,
+    "up+down": TANGENT_DIRECTION_BOTH,
+    "上下": TANGENT_DIRECTION_BOTH,
+    "上下同时": TANGENT_DIRECTION_BOTH,
+    "上下同时画": TANGENT_DIRECTION_BOTH,
 }
 
 _FIT_DEGREE = 5
@@ -63,6 +109,85 @@ def normalize_fit_method(method: str) -> str:
         return _METHOD_ALIASES[method.strip().lower()]
     except KeyError as exc:
         raise ValueError("建线方式必须是 point_cloud（点云拟合）或 through_points（强制通过点）") from exc
+
+
+def normalize_tangent_length_unit(unit: str) -> str:
+    if not isinstance(unit, str):
+        raise ValueError("切线长度单位必须是弦长百分比（percent）或毫米（mm）")
+    try:
+        return _TANGENT_UNIT_ALIASES[unit.strip().lower()]
+    except KeyError as exc:
+        raise ValueError("切线长度单位必须是弦长百分比（percent）或毫米（mm）") from exc
+
+
+@dataclass(frozen=True)
+class TangentLength:
+    """A tangent-line length resolved to millimetres, percent and chord units."""
+
+    value: float
+    unit: str
+    length_mm: float
+    length_percent: float
+    length_normalized: float
+
+
+def resolve_tangent_length(value: float, unit: str = TANGENT_UNIT_PERCENT,
+                           chord_mm: float = 100.0) -> TangentLength:
+    """Validate a tangent-line length and convert it between mm and chord %."""
+    if not math.isfinite(chord_mm) or chord_mm <= 0:
+        raise ValueError("弦长必须是大于 0 的有限数字")
+    unit = normalize_tangent_length_unit(unit)
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("切线长度必须是数字") from exc
+    if not math.isfinite(numeric) or numeric <= 0:
+        raise ValueError("切线长度必须是大于 0 的有限数字")
+    if unit == TANGENT_UNIT_PERCENT:
+        percent = numeric
+        normalized = percent / 100.0
+        length_mm = normalized * chord_mm
+    else:
+        length_mm = numeric
+        normalized = length_mm / chord_mm
+        percent = normalized * 100.0
+    return TangentLength(numeric, unit, length_mm, percent, normalized)
+
+
+def normalize_tangent_direction(direction: str) -> str:
+    if not isinstance(direction, str):
+        raise ValueError("切线方向必须是 up（朝上）、down（朝下）或 both（上下同时）")
+    try:
+        return _TANGENT_DIRECTION_ALIASES[direction.strip().lower()]
+    except KeyError as exc:
+        raise ValueError("切线方向必须是 up（朝上）、down（朝下）或 both（上下同时）") from exc
+
+
+def tangent_ray_directions(upper_tangent_direction: Point,
+                           direction: str) -> tuple[tuple[str, Point], ...]:
+    """Resolve the requested leading-edge tangent rays.
+
+    ``up`` and ``down`` are the two opposite directions of the same tangent
+    line, selected by the sign of their y component (the chord is horizontal).
+    For a well-formed airfoil these coincide with the upper-surface and
+    lower-surface tangent directions respectively.  ``both`` returns both
+    rays, each with the full configured length.
+    """
+    direction = normalize_tangent_direction(direction)
+    ux, uy = upper_tangent_direction
+    speed = math.hypot(ux, uy)
+    if speed <= 1e-15:
+        raise ValueError("前缘切线方向退化")
+    ux, uy = ux / speed, uy / speed
+    if abs(uy) <= 1e-12:
+        raise ValueError("前缘切线接近水平，无法区分朝上或朝下")
+    up = (ux, uy) if uy > 0.0 else (-ux, -uy)
+    down = (-up[0], -up[1])
+    if direction == TANGENT_DIRECTION_UP:
+        return ((TANGENT_DIRECTION_UP, up),)
+    if direction == TANGENT_DIRECTION_DOWN:
+        return ((TANGENT_DIRECTION_DOWN, down),)
+    return ((TANGENT_DIRECTION_UP, up), (TANGENT_DIRECTION_DOWN, down))
 
 
 @dataclass(frozen=True)
@@ -145,10 +270,34 @@ class LeadingEdgeMetrics:
     lower_tangent_angle_deg: float
     upper_tangent_x: float
     lower_tangent_x: float
+    upper_tangent_direction: Point
     upper_curvature_per_mm: float
     lower_curvature_per_mm: float
     g2_curvature_jump_per_mm: float
     g3_curvature_derivative_jump_per_mm2: float
+    osculating_circle_available: bool
+    osculating_circle_center: Point | None
+    osculating_radius_mm: float | None
+    osculating_diameter_mm: float | None
+    osculating_diameter_percent: float | None
+
+
+@dataclass(frozen=True)
+class SectionMetrics:
+    """Camber and thickness values of the generated contour, in mm and % chord."""
+
+    max_camber_mm: float
+    max_camber_percent: float
+    max_camber_signed_mm: float
+    max_camber_signed_percent: float
+    max_camber_position_mm: float
+    max_camber_position_percent: float
+    camber_at_max_xy: Point
+    max_thickness_mm: float
+    max_thickness_percent: float
+    max_thickness_position_mm: float
+    max_thickness_position_percent: float
+    max_thickness_xy: tuple[Point, Point]  # lower and upper points at x_tmax
 
 
 @dataclass(frozen=True)
@@ -158,6 +307,7 @@ class FittingResult:
     upper: SplineCurve
     lower: SplineCurve
     le: Point
+    span: float
     upper_end_t: float
     lower_end_t: float
     te_upper: Point
@@ -167,6 +317,7 @@ class FittingResult:
     upper_max_abs_deviation_mm: float
     lower_max_abs_deviation_mm: float
     leading_edge: LeadingEdgeMetrics
+    section: SectionMetrics
     details: dict
 
     @property
@@ -194,6 +345,7 @@ class FittingResult:
                 "chord_direction_deg": 0.0,
                 "upper_tangent_angle_deg": self.leading_edge.upper_tangent_angle_deg,
                 "lower_tangent_angle_deg": self.leading_edge.lower_tangent_angle_deg,
+                "upper_tangent_direction_unit": list(self.leading_edge.upper_tangent_direction),
                 "upper_curvature_per_mm": self.leading_edge.upper_curvature_per_mm,
                 "lower_curvature_per_mm": self.leading_edge.lower_curvature_per_mm,
                 "g2_curvature_jump_per_mm": self.leading_edge.g2_curvature_jump_per_mm,
@@ -201,11 +353,67 @@ class FittingResult:
                     self.leading_edge.g3_curvature_derivative_jump_per_mm2,
                 "g2_continuous": self.leading_edge.g2_curvature_jump_per_mm <= 1e-8,
                 "g3_minimized": self.method == FIT_METHOD_POINT_CLOUD,
+                "osculating_circle": {
+                    "available": self.leading_edge.osculating_circle_available,
+                    "source": "upper_surface_curvature_at_leading_edge",
+                    "shared_by_both_surfaces": (
+                        self.method == FIT_METHOD_POINT_CLOUD
+                        and self.leading_edge.osculating_circle_available
+                    ),
+                    "center_mm": (
+                        [self.leading_edge.osculating_circle_center[0] * s,
+                         self.leading_edge.osculating_circle_center[1] * s]
+                        if self.leading_edge.osculating_circle_center else None
+                    ),
+                    "radius_mm": self.leading_edge.osculating_radius_mm,
+                    "diameter_mm": self.leading_edge.osculating_diameter_mm,
+                    "diameter_percent_of_chord":
+                        self.leading_edge.osculating_diameter_percent,
+                },
+            },
+            "section_geometry": {
+                "definitions": {
+                    "camber": "同一弦向位置上下表面 y 坐标的平均值形成的弯度线；最大弯度取弯度线到水平弦线的最大绝对竖直距离",
+                    "thickness": "同一弦向位置上下表面之间的竖直厚度差；最大厚度取其最大值",
+                    "position": "从共同前缘沿弦线方向量取",
+                },
+                "max_camber": {
+                    "value_mm": self.section.max_camber_mm,
+                    "percent_of_chord": self.section.max_camber_percent,
+                    "signed_value_mm": self.section.max_camber_signed_mm,
+                    "signed_percent_of_chord": self.section.max_camber_signed_percent,
+                    "position_mm": self.section.max_camber_position_mm,
+                    "position_percent_of_chord": self.section.max_camber_position_percent,
+                    "camber_line_point_mm": [
+                        self.section.camber_at_max_xy[0] * s,
+                        self.section.camber_at_max_xy[1] * s,
+                    ],
+                },
+                "max_thickness": {
+                    "value_mm": self.section.max_thickness_mm,
+                    "percent_of_chord": self.section.max_thickness_percent,
+                    "position_mm": self.section.max_thickness_position_mm,
+                    "position_percent_of_chord":
+                        self.section.max_thickness_position_percent,
+                    "marker_lower_mm": [
+                        self.section.max_thickness_xy[0][0] * s,
+                        self.section.max_thickness_xy[0][1] * s,
+                    ],
+                    "marker_upper_mm": [
+                        self.section.max_thickness_xy[1][0] * s,
+                        self.section.max_thickness_xy[1][1] * s,
+                    ],
+                },
             },
             "cad_entities": {
                 "upper_layer": "AIRFOIL_UPPER",
                 "lower_layer": "AIRFOIL_LOWER",
                 "trailing_edge_layer": "AIRFOIL_TRAILING_EDGE",
+                "camber_line_layer": "AIRFOIL_CAMBER_LINE",
+                "max_thickness_layer": "AIRFOIL_MAX_THICKNESS",
+                "le_circle_layer": "AIRFOIL_LE_CIRCLE",
+                "le_tangent_layer": "AIRFOIL_LE_TANGENT",
+                "annotations_layer": "AIRFOIL_ANNOTATIONS",
                 "upper_degree": self.upper.degree,
                 "lower_degree": self.lower.degree,
                 "upper_control_points": len(self.upper.control_points),
@@ -771,12 +979,35 @@ def leading_edge_metrics(upper: SplineCurve, lower: SplineCurve,
     dkl = _curvature_derivative(lower, start, end_l)
     dku_on_contour = (-dku[0], -dku[1])
     scale = chord_mm
+    speed_u = math.hypot(*du)
+    if speed_u <= 1e-15:
+        raise ValueError("上表面在前缘的切线退化")
+    tangent_direction = (du[0] / speed_u, du[1] / speed_u)
+    le_point = upper.evaluate(start)
+    curvature_magnitude = math.hypot(*ku)
+    if curvature_magnitude > 1e-12:
+        # The curvature vector points to the centre of the osculating circle:
+        # K = (centre - point) / radius**2.
+        radius_normalized = 1.0 / curvature_magnitude
+        center = (
+            le_point[0] + ku[0] / (curvature_magnitude ** 2),
+            le_point[1] + ku[1] / (curvature_magnitude ** 2),
+        )
+        radius_mm = radius_normalized * scale
+        diameter_mm = 2.0 * radius_mm
+        diameter_percent = diameter_mm / scale * 100.0
+        circle_available = True
+    else:
+        center = None
+        radius_mm = diameter_mm = diameter_percent = None
+        circle_available = False
     return LeadingEdgeMetrics(
-        le=upper.evaluate(start),
+        le=le_point,
         upper_tangent_angle_deg=angle_u,
         lower_tangent_angle_deg=angle_l,
         upper_tangent_x=du[0],
         lower_tangent_x=dl[0],
+        upper_tangent_direction=tangent_direction,
         upper_curvature_per_mm=math.hypot(*ku) / scale,
         lower_curvature_per_mm=math.hypot(*kl) / scale,
         g2_curvature_jump_per_mm=math.hypot(ku[0] - kl[0], ku[1] - kl[1]) / scale,
@@ -784,6 +1015,119 @@ def leading_edge_metrics(upper: SplineCurve, lower: SplineCurve,
             math.hypot(dku_on_contour[0] - dkl[0], dku_on_contour[1] - dkl[1])
             / (scale * scale)
         ),
+        osculating_circle_available=circle_available,
+        osculating_circle_center=center,
+        osculating_radius_mm=radius_mm,
+        osculating_diameter_mm=diameter_mm,
+        osculating_diameter_percent=diameter_percent,
+    )
+
+
+def _maximize_smooth(function, lower: float, upper: float,
+                     grid: int = 1024) -> tuple[float, float]:
+    """Maximise a smooth 1-D function on [lower, upper]."""
+    if upper <= lower:
+        return lower, function(lower)
+    phi = (math.sqrt(5.0) - 1.0) / 2.0
+    xs = [lower + (upper - lower) * i / grid for i in range(grid + 1)]
+    values = [function(x) for x in xs]
+    best_i = max(range(grid + 1), key=lambda i: values[i])
+    best_x = xs[best_i]
+    best_value = values[best_i]
+    if 0 < best_i < grid:
+        a, b = xs[best_i - 1], xs[best_i + 1]
+        c = b - phi * (b - a)
+        d = a + phi * (b - a)
+        fc, fd = function(c), function(d)
+        for _ in range(80):
+            if fc >= fd:
+                b, d, fd = d, c, fc
+                c = b - phi * (b - a)
+                fc = function(c)
+            else:
+                a, c, fc = c, d, fd
+                d = a + phi * (b - a)
+                fd = function(d)
+        candidate_x = (a + b) * 0.5
+        candidate_value = function(candidate_x)
+        if candidate_value > best_value:
+            best_x, best_value = candidate_x, candidate_value
+    for edge in (lower, upper):
+        edge_value = function(edge)
+        if edge_value > best_value:
+            best_x, best_value = edge, edge_value
+    return best_x, best_value
+
+
+def section_metrics(le: Point, span: float, upper: SplineCurve, lower: SplineCurve,
+                    upper_end_t: float, lower_end_t: float,
+                    te_upper: Point, te_lower: Point,
+                    chord_mm: float) -> SectionMetrics:
+    """Compute maximum camber and thickness of the fitted contour.
+
+    Upper and lower ordinates are compared at the same chordwise x station.
+    Because the chord is horizontal, the vertical separation is also the
+    distance normal to the chord.  Positions are measured from the common
+    leading edge in millimetres and as a percentage of the input chord length.
+    """
+    x_left = le[0]
+    x_right = min(te_upper[0], te_lower[0])
+    if span <= 0 or x_right <= x_left + 1e-12:
+        raise ValueError("弯度/厚度计算需要正的弦向定义域")
+
+    def ordinates(x: float) -> tuple[float, float]:
+        t = math.sqrt(max(0.0, (x - x_left) / span))
+        yu = upper.evaluate(min(t, upper_end_t))[1]
+        yl = lower.evaluate(min(t, lower_end_t))[1]
+        return yu, yl
+
+    def camber(x: float) -> float:
+        yu, yl = ordinates(x)
+        return 0.5 * (yu + yl)
+
+    def thickness(x: float) -> float:
+        yu, yl = ordinates(x)
+        return yu - yl
+
+    positive_x, positive_value = _maximize_smooth(camber, x_left, x_right)
+    negative_x, negative_value = _maximize_smooth(
+        lambda x: -camber(x), x_left, x_right)
+    if positive_value >= negative_value:
+        camber_x, signed_camber = positive_x, positive_value
+    else:
+        camber_x, signed_camber = negative_x, -negative_value
+    max_camber = abs(signed_camber)
+    if max_camber <= 1e-10:
+        # A symmetric contour has zero camber at every station; report the
+        # leading-edge station rather than an arbitrary flat-region sample.
+        camber_x, signed_camber, max_camber = x_left, 0.0, 0.0
+
+    thickness_x, thickness_value = _maximize_smooth(thickness, x_left, x_right)
+    thickness_x = min(max(thickness_x, x_left), x_right)
+    thickness_value = abs(thickness_value)
+    yu_t, yl_t = ordinates(thickness_x)
+    thickness_lower = (thickness_x, min(yu_t, yl_t))
+    thickness_upper = (thickness_x, max(yu_t, yl_t))
+
+    def position_mm(x: float) -> float:
+        return (x - x_left) * chord_mm
+
+    def position_percent(x: float) -> float:
+        return (x - x_left) * 100.0
+
+    return SectionMetrics(
+        max_camber_mm=max_camber * chord_mm,
+        max_camber_percent=max_camber * 100.0,
+        max_camber_signed_mm=signed_camber * chord_mm,
+        max_camber_signed_percent=signed_camber * 100.0,
+        max_camber_position_mm=position_mm(camber_x),
+        max_camber_position_percent=position_percent(camber_x),
+        camber_at_max_xy=(camber_x, signed_camber),
+        max_thickness_mm=thickness_value * chord_mm,
+        max_thickness_percent=thickness_value * 100.0,
+        max_thickness_position_mm=position_mm(thickness_x),
+        max_thickness_position_percent=position_percent(thickness_x),
+        max_thickness_xy=(thickness_lower, thickness_upper),
     )
 
 
@@ -808,6 +1152,11 @@ def build_airfoil_curves(points: Sequence[Point], chord_mm: float = 100.0,
         raise ValueError("弦长必须是大于 0 的有限数字")
     method = normalize_fit_method(method)
     segments = split_airfoil_segments(points)
+    rightmost = max(max(p[0] for p in segments.upper),
+                    max(p[0] for p in segments.lower))
+    span = rightmost - segments.le[0]
+    if span <= 0:
+        raise ValueError("翼型前缘到后缘的弦向距离必须大于 0")
     if method == FIT_METHOD_POINT_CLOUD:
         upper, lower, tu, tl, details = _fit_point_cloud(segments)
     else:
@@ -821,12 +1170,15 @@ def build_airfoil_curves(points: Sequence[Point], chord_mm: float = 100.0,
         segments, upper, lower, tu, tl, chord_mm)
     te_upper = upper.evaluate(tu)
     te_lower = lower.evaluate(tl)
+    section = section_metrics(segments.le, span, upper, lower, tu, tl,
+                              te_upper, te_lower, chord_mm)
     return FittingResult(
         method=method,
         chord_mm=chord_mm,
         upper=upper,
         lower=lower,
         le=segments.le,
+        span=span,
         upper_end_t=tu,
         lower_end_t=tl,
         te_upper=te_upper,
@@ -836,6 +1188,7 @@ def build_airfoil_curves(points: Sequence[Point], chord_mm: float = 100.0,
         upper_max_abs_deviation_mm=upper_mm,
         lower_max_abs_deviation_mm=lower_mm,
         leading_edge=leading,
+        section=section,
         details=details,
     )
 
@@ -844,3 +1197,20 @@ def sample_curve(curve: SplineCurve, start: float, end: float, count: int = 241)
     """Sample a spline (normalized coordinates) for preview drawing."""
     count = max(2, count)
     return [curve.evaluate(start + (end - start) * i / (count - 1)) for i in range(count)]
+
+
+def sample_camber_line(result: FittingResult, count: int = 201) -> list[Point]:
+    """Sample the mean camber line of the generated contour (normalized coords)."""
+    count = max(2, count)
+    x_left = result.le[0]
+    x_right = min(result.te_upper[0], result.te_lower[0])
+    if result.span <= 0 or x_right <= x_left:
+        raise ValueError("无法采样中弧线：弦向定义域无效")
+    points: list[Point] = []
+    for i in range(count):
+        x = x_left + (x_right - x_left) * i / (count - 1)
+        t = math.sqrt(max(0.0, (x - x_left) / result.span))
+        yu = result.upper.evaluate(min(t, result.upper_end_t))[1]
+        yl = result.lower.evaluate(min(t, result.lower_end_t))[1]
+        points.append((x, 0.5 * (yu + yl)))
+    return points
