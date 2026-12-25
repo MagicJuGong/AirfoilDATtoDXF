@@ -6,7 +6,16 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from airfoil_to_dxf import convert_airfoil_dat, default_output_name, validate_conversion
+from airfoil_curves import (
+    FIT_METHOD_LABELS,
+    FIT_METHOD_POINT_CLOUD,
+    FIT_METHOD_THROUGH_POINTS,
+)
+from airfoil_to_dxf import (
+    convert_airfoil_dat_detailed,
+    default_output_name,
+    validate_conversion,
+)
 
 FILE_TYPES = [
     ("翼型文件 (*.dat)", "*.dat"),
@@ -14,13 +23,18 @@ FILE_TYPES = [
     ("所有文件 (*.*)", "*.*"),
 ]
 
+FIT_METHOD_CHOICES = {
+    "点云拟合（前缘 G2/G3 约束）": FIT_METHOD_POINT_CLOUD,
+    "强制通过点": FIT_METHOD_THROUGH_POINTS,
+}
+
 
 class AirfoilConverterApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         root.title("翼型 DAT → DXF/JPG 转换器")
-        root.geometry("820x760")
-        root.minsize(760, 700)
+        root.geometry("900x900")
+        root.minsize(820, 840)
 
         self.input_var = tk.StringVar()
         self.chord_var = tk.StringVar(value="100")
@@ -28,6 +42,10 @@ class AirfoilConverterApp:
         self.jpg_var = tk.BooleanVar(value=True)
         self.truncate_mode = tk.StringVar(value="不截断")
         self.truncate_value = tk.StringVar(value="2")
+        self.fit_method_var = tk.StringVar(value="点云拟合（前缘 G2/G3 约束）")
+        self.deviation_mm_var = tk.StringVar(value="-- mm")
+        self.deviation_percent_var = tk.StringVar(value="-- %")
+        self.leading_edge_var = tk.StringVar(value="前缘约束检验：转换后显示")
         self.preview_img = None
 
         self._build_ui()
@@ -66,28 +84,61 @@ class AirfoilConverterApp:
         self.truncate_help.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self._update_truncation()
 
+        # 建线方式
+        ttk.Label(frm, text="建线方式:").grid(row=4, column=0, sticky="nw", **pad)
+        method_frame = ttk.Frame(frm)
+        method_frame.grid(row=4, column=1, columnspan=2, sticky="ew", **pad)
+        self.method_box = ttk.Combobox(
+            method_frame, textvariable=self.fit_method_var, state="readonly",
+            values=tuple(FIT_METHOD_CHOICES), width=30,
+        )
+        self.method_box.grid(row=0, column=0, sticky="w")
+        self.method_box.bind("<<ComboboxSelected>>", self._update_fit_method_help)
+        self.method_help = ttk.Label(method_frame, wraplength=590)
+        self.method_help.grid(row=1, column=0, sticky="w", pady=(5, 0))
+        self._update_fit_method_help()
+
         # 输出目录
-        ttk.Label(frm, text="输出目录 (可选):").grid(row=4, column=0, sticky="w", **pad)
-        ttk.Entry(frm, textvariable=self.outdir_var).grid(row=4, column=1, sticky="ew", **pad)
-        ttk.Button(frm, text="浏览…", command=self._browse_outdir).grid(row=4, column=2, **pad)
+        ttk.Label(frm, text="输出目录 (可选):").grid(row=5, column=0, sticky="w", **pad)
+        ttk.Entry(frm, textvariable=self.outdir_var).grid(row=5, column=1, sticky="ew", **pad)
+        ttk.Button(frm, text="浏览…", command=self._browse_outdir).grid(row=5, column=2, **pad)
 
         # JPG 开关
         ttk.Checkbutton(frm, text="同时生成 JPG 预览图", variable=self.jpg_var).grid(
-            row=5, column=1, sticky="w", **pad
+            row=6, column=1, sticky="w", **pad
         )
 
         # 确认按钮
         ttk.Button(frm, text="确认输出", command=self._on_convert).grid(
-            row=6, column=1, sticky="ew", pady=(12, 6)
+            row=7, column=1, sticky="ew", pady=(8, 6)
         )
 
+        # 拟合偏差与连续性结果
+        result_frame = ttk.LabelFrame(frm, text=" 拟合偏差与连续性 ")
+        result_frame.grid(row=8, column=0, columnspan=3, sticky="ew",
+                          padx=10, pady=(8, 4))
+        result_frame.columnconfigure(5, weight=1)
+        ttk.Label(result_frame, text="最大偏差绝对值:").grid(
+            row=0, column=0, sticky="w", padx=(12, 6), pady=(8, 2))
+        ttk.Label(result_frame, textvariable=self.deviation_mm_var,
+                  font=("", 14, "bold"), foreground="#1353a4").grid(
+            row=0, column=1, sticky="w", padx=(0, 22), pady=(8, 2))
+        ttk.Label(result_frame, text="相对弦长:").grid(
+            row=0, column=2, sticky="w", padx=(8, 6), pady=(8, 2))
+        ttk.Label(result_frame, textvariable=self.deviation_percent_var,
+                  font=("", 14, "bold"), foreground="#1353a4").grid(
+            row=0, column=3, sticky="w", padx=(0, 12), pady=(8, 2))
+        ttk.Label(result_frame, textvariable=self.leading_edge_var,
+                  wraplength=790).grid(
+            row=1, column=0, columnspan=6, sticky="w", padx=12, pady=(2, 8))
+
         # 日志区
-        ttk.Label(frm, text="输出信息:").grid(row=7, column=0, sticky="nw", **pad)
-        self.log = tk.Text(frm, height=6, state="disabled", wrap="word")
-        self.log.grid(row=7, column=1, columnspan=2, sticky="nsew", **pad)
+        ttk.Label(frm, text="输出信息:").grid(row=9, column=0, sticky="nw", **pad)
+        self.log = tk.Text(frm, height=5, state="disabled", wrap="word")
+        self.log.grid(row=9, column=1, columnspan=2, sticky="nsew", **pad)
 
         # 预览图
-        ttk.Label(frm, text="预览:").grid(row=8, column=0, sticky="nw", **pad)
+        ttk.Label(frm, text="预览:").grid(row=10, column=0, sticky="nw", **pad)
         self.preview_label = tk.Label(
             frm,
             text="（转换后此处显示 JPG 预览图）",
@@ -96,11 +147,11 @@ class AirfoilConverterApp:
             relief="groove",
             bd=1,
         )
-        self.preview_label.grid(row=8, column=1, columnspan=2, sticky="nsew", **pad)
+        self.preview_label.grid(row=10, column=1, columnspan=2, sticky="nsew", **pad)
 
         frm.columnconfigure(1, weight=1)
-        frm.rowconfigure(7, weight=1)
-        frm.rowconfigure(8, weight=3)
+        frm.rowconfigure(9, weight=1)
+        frm.rowconfigure(10, weight=3)
 
     def _update_truncation(self, event=None) -> None:
         mode = self.truncate_mode.get()
@@ -111,6 +162,17 @@ class AirfoilConverterApp:
             "按弦长百分比": "从尾部切掉原弦长的指定百分比（0 ≤ 数值 < 100）。\n截断后等比例缩放到输入弦长，并闭合尾部。",
             "按固定高度": "输入最终图纸的尾部高度（上下表面的垂直间距）。\n自动反算截断位置，等比例缩放后同时满足输入弦长和尾部高度。",
         }[mode])
+
+    def _update_fit_method_help(self, event=None) -> None:
+        method = FIT_METHOD_CHOICES.get(self.fit_method_var.get(), FIT_METHOD_POINT_CLOUD)
+        self.method_help.configure(text={
+            FIT_METHOD_POINT_CLOUD:
+                "五阶 B 样条拟合：上下表面在前缘共用曲率系数，达到 G2 曲率连续；"
+                "G3 不连续量最小（构造为 0）；前缘切线与水平弦线成 90°。",
+            FIT_METHOD_THROUGH_POINTS:
+                "自然三次样条强制通过每个采样点，前缘切线仍为竖直；"
+                "该模式不强制上下表面等曲率，偏差应为 0。",
+        }[method])
 
     def _browse_input(self) -> None:
         path = filedialog.askopenfilename(title="选择翼型文件", filetypes=FILE_TYPES)
@@ -135,7 +197,7 @@ class AirfoilConverterApp:
     def _show_preview(self, jpg_path: Path) -> None:
         try:
             image = Image.open(jpg_path)
-            image.thumbnail((660, 260), Image.LANCZOS)
+            image.thumbnail((680, 280), Image.LANCZOS)
             self.preview_img = ImageTk.PhotoImage(image)
             self.preview_label.configure(image=self.preview_img, text="")
         except Exception as exc:  # noqa: BLE001
@@ -144,6 +206,9 @@ class AirfoilConverterApp:
 
     def _on_convert(self) -> None:
         self._clear_preview()
+        self.deviation_mm_var.set("-- mm")
+        self.deviation_percent_var.set("-- %")
+        self.leading_edge_var.set("前缘约束检验：正在计算…")
         input_path = self.input_var.get().strip()
         if not input_path:
             messagebox.showwarning("提示", "请先选择翼型 .dat/.txt 文件")
@@ -174,28 +239,56 @@ class AirfoilConverterApp:
             return
 
         out_dir = self.outdir_var.get().strip()
+        fit_method = FIT_METHOD_CHOICES[self.fit_method_var.get()]
         if out_dir:
             if not Path(out_dir).is_dir():
                 messagebox.showerror("错误", f"输出目录不存在:\n{out_dir}")
                 return
             output_path = Path(out_dir) / default_output_name(
-                Path(input_path), chord, truncate_percent, truncate_height_mm)
+                Path(input_path), chord, truncate_percent, truncate_height_mm, fit_method)
         else:
             output_path = None
 
         generate_jpg = self.jpg_var.get()
 
         try:
-            dxf_path = convert_airfoil_dat(
+            result = convert_airfoil_dat_detailed(
                 input_path, output_path, chord_mm=chord, generate_jpg=generate_jpg,
                 truncate_percent=truncate_percent, truncate_height_mm=truncate_height_mm,
+                fit_method=fit_method,
             )
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("转换失败", str(exc))
             self._log(f"[失败] {exc}")
+            self.leading_edge_var.set("前缘约束检验：转换失败")
             return
 
+        dxf_path = result.dxf_path
+        fitted = result.fitting
+        deviation_mm = fitted.max_abs_deviation_mm
+        deviation_percent = fitted.max_abs_deviation_percent
+        self.deviation_mm_var.set(f"{deviation_mm:.6f} mm")
+        self.deviation_percent_var.set(f"{deviation_percent:.6f} %")
+        leading = fitted.leading_edge
+        if fitted.method == FIT_METHOD_POINT_CLOUD:
+            self.leading_edge_var.set(
+                f"前缘：上/下表面切线 {leading.upper_tangent_angle_deg:.6f}° / "
+                f"{leading.lower_tangent_angle_deg:.6f}°（垂直于水平弦线） · "
+                f"G2 曲率跳变 {leading.g2_curvature_jump_per_mm:.2e} /mm · "
+                f"G3 曲率导数跳变 {leading.g3_curvature_derivative_jump_per_mm2:.2e} /mm²"
+                "（由构造最小化）"
+            )
+        else:
+            self.leading_edge_var.set(
+                f"前缘：上/下表面切线 {leading.upper_tangent_angle_deg:.6f}° / "
+                f"{leading.lower_tangent_angle_deg:.6f}°（垂直于水平弦线） · "
+                "强制通过点模式不强制 G2/G3"
+            )
+
         self._log(f"[成功] {dxf_path}")
+        self._log(f"[建线] {FIT_METHOD_LABELS[fitted.method]}")
+        self._log(f"[偏差] 最大绝对值 {deviation_mm:.6f} mm；相对弦长 {deviation_percent:.6f}%")
+        self._log(f"[报告] {result.report_path}")
         if truncate_percent not in (None, 0) or truncate_height_mm is not None:
             self._log("[CAD 重绘] 完整原始坐标点（含尾部）已保存在 AIRFOIL_ORIGINAL_POINTS 图层，预览不显示。")
         if generate_jpg:
@@ -205,7 +298,13 @@ class AirfoilConverterApp:
         else:
             self._clear_preview()
 
-        lines = [f"DXF: {dxf_path}"]
+        lines = [
+            f"建线方式: {FIT_METHOD_LABELS[fitted.method]}",
+            f"最大偏差绝对值: {deviation_mm:.6f} mm",
+            f"相对弦长: {deviation_percent:.6f} %",
+            f"DXF: {dxf_path}",
+            f"偏差报告: {result.report_path}",
+        ]
         if generate_jpg:
             lines.append(f"JPG: {dxf_path.with_suffix('.jpg')}")
         messagebox.showinfo("输出成功", "转换成功！\n\n" + "\n".join(lines))
