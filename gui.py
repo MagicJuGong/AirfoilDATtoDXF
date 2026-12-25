@@ -20,6 +20,7 @@ from airfoil_curves import (
 from airfoil_to_dxf import (
     convert_airfoil_dat_detailed,
     default_output_name,
+    read_airfoil_name,
     validate_conversion,
 )
 
@@ -43,15 +44,16 @@ class AirfoilConverterApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         root.title("翼型 DAT → DXF/JPG 转换器")
-        root.geometry("900x900")
-        root.minsize(820, 840)
+        root.geometry("1000x1200")
+        root.minsize(900, 1000)
 
         self.input_var = tk.StringVar()
+        self.airfoil_name_var = tk.StringVar(value="翼型名称：未选择文件")
         self.chord_var = tk.StringVar(value="100")
         self.outdir_var = tk.StringVar()
         self.jpg_var = tk.BooleanVar(value=True)
-        self.truncate_mode = tk.StringVar(value="不截断")
-        self.truncate_value = tk.StringVar(value="2")
+        self.truncate_mode = tk.StringVar(value="按弦长百分比")
+        self.truncate_value = tk.StringVar(value="1")
         self.fit_method_var = tk.StringVar(value="点云拟合（前缘 G2/G3 约束）")
         self.deviation_mm_var = tk.StringVar(value="-- mm")
         self.deviation_percent_var = tk.StringVar(value="-- %")
@@ -62,13 +64,14 @@ class AirfoilConverterApp:
         self.tangent_unit_var = tk.StringVar(value=TANGENT_UNIT_LABELS[TANGENT_UNIT_PERCENT])
         self.tangent_direction_var = tk.StringVar(
             value=TANGENT_DIRECTION_LABELS[TANGENT_DIRECTION_UP])
-        self.section_markers_var = tk.BooleanVar(value=True)
+        self.section_markers_var = tk.BooleanVar(value=False)
         self.circle_metric_var = tk.StringVar(value="前缘切圆直径: -- mm / -- %")
         self.tangent_metric_var = tk.StringVar(value="前缘切线长度: -- mm / -- %")
         self.camber_metric_var = tk.StringVar(value="最大弯度: -- mm / -- %（位置 x = -- mm / -- %）")
         self.thickness_metric_var = tk.StringVar(value="最大厚度: -- mm / -- %（位置 x = -- mm / -- %）")
         self.preview_img = None
 
+        self.input_var.trace_add("write", self._update_airfoil_name)
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -77,22 +80,46 @@ class AirfoilConverterApp:
         frm = ttk.Frame(self.root, padding=12)
         frm.pack(fill="both", expand=True)
 
-        ttk.Label(frm, text="翼型 DAT → DXF/JPG 转换器", font=("", 13, "bold")).grid(
-            row=0, column=0, columnspan=3, sticky="w", pady=(0, 10)
+        # 顶部：翼型名称 → 翼型预览 → 拟合偏差与几何指标
+        self.name_label = ttk.Label(
+            frm, textvariable=self.airfoil_name_var,
+            font=("", 15, "bold"), foreground="#16426f",
         )
+        self.name_label.grid(row=0, column=0, columnspan=3, sticky="w",
+                             padx=10, pady=(0, 6))
+
+        preview_shell = tk.Frame(
+            frm, width=740, height=320, bg="white",
+            highlightbackground="#8aa0b8", highlightthickness=1,
+        )
+        self.preview_shell = preview_shell
+        preview_shell.grid(row=1, column=0, columnspan=3, pady=(0, 8))
+        preview_shell.grid_propagate(False)
+        preview_shell.pack_propagate(False)
+        self.preview_label = tk.Label(
+            preview_shell,
+            text="（转换后此处显示 JPG 预览图）",
+            anchor="center",
+            bg="white",
+        )
+        self.preview_label.pack(fill="both", expand=True)
+
+        # 分隔线以下为输入设置；确认按钮和输出日志放在最底部。
+        ttk.Separator(frm, orient="horizontal").grid(
+            row=3, column=0, columnspan=3, sticky="ew", padx=10, pady=(2, 6))
 
         # 输入文件
-        ttk.Label(frm, text="翼型文件 (.dat/.txt):").grid(row=1, column=0, sticky="w", **pad)
-        ttk.Entry(frm, textvariable=self.input_var).grid(row=1, column=1, sticky="ew", **pad)
-        ttk.Button(frm, text="浏览…", command=self._browse_input).grid(row=1, column=2, **pad)
+        ttk.Label(frm, text="翼型文件 (.dat/.txt):").grid(row=4, column=0, sticky="w", **pad)
+        ttk.Entry(frm, textvariable=self.input_var).grid(row=4, column=1, sticky="ew", **pad)
+        ttk.Button(frm, text="浏览…", command=self._browse_input).grid(row=4, column=2, **pad)
 
         # 弦长
-        ttk.Label(frm, text="弦长 (mm):").grid(row=2, column=0, sticky="w", **pad)
-        ttk.Entry(frm, textvariable=self.chord_var, width=14).grid(row=2, column=1, sticky="w", **pad)
+        ttk.Label(frm, text="弦长 (mm):").grid(row=5, column=0, sticky="w", **pad)
+        ttk.Entry(frm, textvariable=self.chord_var, width=14).grid(row=5, column=1, sticky="w", **pad)
 
-        ttk.Label(frm, text="尾部截断:").grid(row=3, column=0, sticky="nw", **pad)
+        ttk.Label(frm, text="尾部截断:").grid(row=6, column=0, sticky="nw", **pad)
         cut_frame = ttk.Frame(frm)
-        cut_frame.grid(row=3, column=1, columnspan=2, sticky="ew", **pad)
+        cut_frame.grid(row=6, column=1, columnspan=2, sticky="ew", **pad)
         mode = ttk.Combobox(cut_frame, textvariable=self.truncate_mode, state="readonly",
                             values=("不截断", "按弦长百分比", "按固定高度"), width=16)
         mode.grid(row=0, column=0, sticky="w")
@@ -106,9 +133,9 @@ class AirfoilConverterApp:
         self._update_truncation()
 
         # 建线方式
-        ttk.Label(frm, text="建线方式:").grid(row=4, column=0, sticky="nw", **pad)
+        ttk.Label(frm, text="建线方式:").grid(row=7, column=0, sticky="nw", **pad)
         method_frame = ttk.Frame(frm)
-        method_frame.grid(row=4, column=1, columnspan=2, sticky="ew", **pad)
+        method_frame.grid(row=7, column=1, columnspan=2, sticky="ew", **pad)
         self.method_box = ttk.Combobox(
             method_frame, textvariable=self.fit_method_var, state="readonly",
             values=tuple(FIT_METHOD_CHOICES), width=30,
@@ -120,13 +147,13 @@ class AirfoilConverterApp:
         self._update_fit_method_help()
 
         # 输出目录
-        ttk.Label(frm, text="输出目录 (可选):").grid(row=5, column=0, sticky="w", **pad)
-        ttk.Entry(frm, textvariable=self.outdir_var).grid(row=5, column=1, sticky="ew", **pad)
-        ttk.Button(frm, text="浏览…", command=self._browse_outdir).grid(row=5, column=2, **pad)
+        ttk.Label(frm, text="输出目录 (可选):").grid(row=8, column=0, sticky="w", **pad)
+        ttk.Entry(frm, textvariable=self.outdir_var).grid(row=8, column=1, sticky="ew", **pad)
+        ttk.Button(frm, text="浏览…", command=self._browse_outdir).grid(row=8, column=2, **pad)
 
         # 可选的 CAD / 预览叠加显示
         display_frame = ttk.LabelFrame(frm, text=" 可选几何显示（DXF 与 JPG） ")
-        display_frame.grid(row=6, column=0, columnspan=3, sticky="ew",
+        display_frame.grid(row=9, column=0, columnspan=3, sticky="ew",
                            padx=10, pady=(4, 4))
         display_frame.columnconfigure(1, weight=1)
         ttk.Checkbutton(
@@ -167,17 +194,17 @@ class AirfoilConverterApp:
 
         # JPG 开关
         ttk.Checkbutton(frm, text="同时生成 JPG 预览图", variable=self.jpg_var).grid(
-            row=7, column=1, sticky="w", **pad
+            row=10, column=1, sticky="w", **pad
         )
 
         # 确认按钮
-        ttk.Button(frm, text="确认输出", command=self._on_convert).grid(
-            row=8, column=1, sticky="ew", pady=(8, 6)
-        )
+        self.confirm_button = ttk.Button(frm, text="确认输出", command=self._on_convert)
+        self.confirm_button.grid(row=11, column=1, sticky="ew", pady=(8, 6))
 
         # 拟合偏差、几何指标与连续性结果
         result_frame = ttk.LabelFrame(frm, text=" 拟合偏差与几何指标 ")
-        result_frame.grid(row=9, column=0, columnspan=3, sticky="ew",
+        self.result_frame = result_frame
+        result_frame.grid(row=2, column=0, columnspan=3, sticky="ew",
                           padx=10, pady=(8, 4))
         result_frame.columnconfigure(5, weight=1)
         ttk.Label(result_frame, text="最大偏差绝对值:").grid(
@@ -209,25 +236,26 @@ class AirfoilConverterApp:
             row=6, column=0, columnspan=6, sticky="w", padx=12, pady=(1, 8))
 
         # 日志区
-        ttk.Label(frm, text="输出信息:").grid(row=10, column=0, sticky="nw", **pad)
+        ttk.Label(frm, text="输出信息:").grid(row=12, column=0, sticky="nw", **pad)
         self.log = tk.Text(frm, height=5, state="disabled", wrap="word")
-        self.log.grid(row=10, column=1, columnspan=2, sticky="nsew", **pad)
-
-        # 预览图
-        ttk.Label(frm, text="预览:").grid(row=11, column=0, sticky="nw", **pad)
-        self.preview_label = tk.Label(
-            frm,
-            text="（转换后此处显示 JPG 预览图）",
-            anchor="center",
-            bg="white",
-            relief="groove",
-            bd=1,
-        )
-        self.preview_label.grid(row=11, column=1, columnspan=2, sticky="nsew", **pad)
+        self.log.grid(row=12, column=1, columnspan=2, sticky="nsew", **pad)
 
         frm.columnconfigure(1, weight=1)
-        frm.rowconfigure(10, weight=1)
-        frm.rowconfigure(11, weight=3)
+        frm.rowconfigure(12, weight=1)
+
+    def _update_airfoil_name(self, *_args) -> None:
+        raw_path = self.input_var.get().strip()
+        if not raw_path:
+            self.airfoil_name_var.set("翼型名称：未选择文件")
+            return
+        path = Path(raw_path)
+        name = path.stem
+        if path.is_file():
+            try:
+                name = read_airfoil_name(path)
+            except (OSError, UnicodeError):
+                name = path.stem
+        self.airfoil_name_var.set(f"翼型名称：{name}")
 
     def _update_truncation(self, event=None) -> None:
         mode = self.truncate_mode.get()
@@ -279,7 +307,7 @@ class AirfoilConverterApp:
     def _show_preview(self, jpg_path: Path) -> None:
         try:
             image = Image.open(jpg_path)
-            image.thumbnail((680, 280), Image.LANCZOS)
+            image.thumbnail((720, 300), Image.LANCZOS)
             self.preview_img = ImageTk.PhotoImage(image)
             self.preview_label.configure(image=self.preview_img, text="")
         except Exception as exc:  # noqa: BLE001
